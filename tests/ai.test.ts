@@ -85,6 +85,14 @@ test("an order made by the model gets the engine's exact invoice sentence", () =
   assert.ok(turn.cards.some((card) => card.type === "invoice"));
 });
 
+test("a city named in the message is kept even when the model sends no action", () => {
+  const conv = { ...freshConv(), cart: [{ product: "inner-ninja", variant: "Hitam", qty: 1 }] };
+  const turn = aiTurn("Ongkir ke Surabaya Rp 12.000/kg ya Kak.", [], "kirim ke surabaya berapa ongkirnya?", conv, freshWorld(), DAYTIME, "id");
+  assert.equal(turn.conv.customer.city, "surabaya");
+  assert.ok(turn.cards.some((card) => card.type === "shipping"));
+  assert.match(turn.text, /^Ongkir ke Surabaya/);
+});
+
 /* ---------- the provider call, with fetch replaced ---------- */
 
 const realFetch = globalThis.fetch;

@@ -611,6 +611,10 @@ export const productIds = products.map((product) => product.id);
  */
 export function aiTurn(reply: string, actions: Action[], text: string, conv: Conv, world: World, now: number, uiLang: Lang): Turn {
   const lang = detectLang(text) ?? conv.lang ?? uiLang;
+  // Smaller fallback models sometimes answer a city in words only. The city is plain to read, so record it here.
+  const named = findCity(normalize(text));
+  const cityHandled = actions.some((action) => action.type === "shipping" || (action.type === "customer" && action.city));
+  if (named && !cityHandled && named.key !== conv.customer.city) actions = [{ type: "shipping", city: named.key }, ...actions];
   const applied = apply({ ...conv, lang, pending: undefined }, world, actions, now);
   const { conv: c, world: w, results } = applied;
   const cards: Card[] = [...applied.cards];
