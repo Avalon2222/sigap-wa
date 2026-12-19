@@ -1,0 +1,32 @@
+import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
+import type { ReactNode } from "react";
+import "./globals.css";
+
+const sans = localFont({ src: "../fonts/plus-jakarta-sans.woff2", variable: "--font-sans", weight: "200 800", display: "swap" });
+
+const url = process.env.NEXT_PUBLIC_SITE_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3000");
+const title = "Sigap · Asisten WhatsApp AI untuk toko online";
+const description =
+  "Demo asisten WhatsApp AI untuk toko online: cek stok per warna, hitung ongkir, buat pesanan sampai tagihan QRIS, dan dashboard pemilik yang memantau semuanya secara langsung. Proyek konsep, tokonya fiktif.";
+
+export const metadata: Metadata = {
+  metadataBase: new URL(url),
+  title,
+  description,
+  applicationName: "Sigap",
+  alternates: { canonical: "/" },
+  openGraph: { type: "website", siteName: "Sigap", title, description, url: "/", locale: "id_ID", alternateLocale: ["en_US"], images: [{ url: "/og.png", width: 1200, height: 630, alt: title }] },
+  twitter: { card: "summary_large_image", title, description, images: ["/og.png"] },
+  robots: { index: true, follow: true },
+};
+
+export const viewport: Viewport = { themeColor: "#06231f", width: "device-width", initialScale: 1, viewportFit: "cover" };
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="id" className={sans.variable}>
+      <body>{children}</body>
+    </html>
+  );
+}
