@@ -4,7 +4,7 @@
 
 Sigap adalah demo asisten WhatsApp untuk toko online. Pelanggan bertanya soal stok, warna, dan ongkir, lalu memesan sampai tagihan QRIS keluar, semuanya di dalam chat. Di sebelahnya ada dashboard pemilik yang memperlihatkan chat, pesanan, dan stok bergerak secara langsung.
 
-**Demo:** https://sigap-wa.vercel.app (mode AI aktif, otomatis pindah ke mode cepat saat kuota AI habis)
+**Demo:** https://sigap.adfastones.com (mode AI aktif, otomatis pindah ke mode cepat saat kuota AI habis)
 
 Tokonya, **Rinai Hijab** (Malang), adalah toko fiktif. Produk, pelanggan, dan pesanannya juga fiktif. Asistennya sungguhan dan bisa langsung dicoba.
 
