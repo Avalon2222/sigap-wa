@@ -2469,6 +2469,17 @@ main {
   }
 }
 
+@media (max-width: 359px) {
+  .switch {
+    gap: 2px;
+  }
+  .switch button {
+    gap: 5px;
+    padding: 10px 6px;
+    font-size: 12.5px;
+  }
+}
+
 @media (pointer: coarse) {
   .wc-chip {
     min-height: 36px;
