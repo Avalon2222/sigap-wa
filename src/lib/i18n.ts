@@ -1,6 +1,6 @@
 import type { Lang } from "./types.ts";
 
-export const STUDIO_URL = "https://adfa-stones.vercel.app/?ref=sigap-wa";
+export const STUDIO_URL = "https://adfastones.com/?ref=sigap-wa";
 
 const id = {
   conceptTag: "Proyek konsep",
