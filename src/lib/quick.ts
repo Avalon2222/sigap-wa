@@ -1,8 +1,8 @@
 import { findProduct, products } from "../data/catalog.ts";
 import type { Product } from "../data/catalog.ts";
 import { cityLabel, faqs, paymentLabel, store } from "../data/store.ts";
-import type { Faq, Payment } from "../data/store.ts";
-import { apply, isAfterHours, quote, rupiah, stockOf, wibHour, zoneById } from "./engine.ts";
+import type { Faq, Payment, Settings } from "../data/store.ts";
+import { apply, isAfterHours, quote, rupiah, shipDay, stockOf, wibHour, zoneById } from "./engine.ts";
 import type { Applied } from "./engine.ts";
 import { detectLang, findCity, findColour, findOrderCode, findProducts, findVariants, has, normalize, parseItems, parseQty } from "./nlu.ts";
 import type { Action, Button, Card, Conv, Lang, Result, World } from "./types.ts";
@@ -30,13 +30,39 @@ function list(items: string[], lang: Lang): string {
   return `${items.slice(0, -1).join(", ")} ${lang === "id" ? "dan" : "and"} ${items[items.length - 1]}`;
 }
 
-function shipDay(now: number, lang: Lang): string {
+/**
+ * Answers that depend on what the owner has switched on. The rest of the FAQ is
+ * fixed text from the shop data.
+ */
+export function faqAnswer(faq: Faq, settings: Settings, lang: Lang): string {
   const t = say(lang);
-  const date = new Date(now + 7 * 3600 * 1000);
-  const day = date.getUTCDay();
-  if (day !== 0 && wibHour(now) < store.shipCutoff) return t("hari ini", "today");
-  if (day === 6 || day === 0) return t("hari Senin", "on Monday");
-  return t("besok pagi", "tomorrow morning");
+  const min = rupiah(store.freeShippingMin);
+  switch (faq.id) {
+    case "cod":
+      return settings.cod
+        ? faq.answer[lang]
+        : t("Maaf Kak, COD sedang tidak tersedia. Pembayaran bisa lewat QRIS atau transfer bank, ya.", "Sorry, cash on delivery is paused right now. You can pay with QRIS or bank transfer.");
+    case "reseller":
+      return settings.reseller
+        ? faq.answer[lang]
+        : t("Program harga reseller sedang ditutup sementara, Kak. Harga yang berlaku sesuai katalog, dan dropship tetap bisa.", "Reseller pricing is paused for now, so catalog prices apply. Dropshipping is still welcome.");
+    case "payment":
+      return settings.cod
+        ? faq.answer[lang]
+        : t(
+            "Pembayaran bisa lewat QRIS (semua e-wallet dan m-banking) atau transfer bank. Setelah pesanan dibuat, Kakak langsung menerima tagihan di chat ini.",
+            "You can pay with QRIS (any e-wallet or banking app) or bank transfer. Once the order is made, the invoice appears right here in the chat.",
+          );
+    case "discount": {
+      const ways: string[] = [];
+      if (settings.reseller) ways.push(t(`beli *${store.resellerMin} pcs atau lebih* otomatis diskon 15% (boleh campur produk)`, `*${store.resellerMin} pieces or more* get 15% off automatically (mix and match)`));
+      if (settings.freeShipping) ways.push(t(`*gratis ongkir se-Jawa* untuk belanja minimal ${min}`, `*free shipping across Java* from ${min}`));
+      if (!ways.length) return t(`${faq.answer.id} Saat ini belum ada promo yang berjalan.`, `${faq.answer.en} There's no promotion running at the moment.`);
+      return t(`${faq.answer.id} Tapi ada cara hemat: ${ways.join(", dan ")}.`, `${faq.answer.en} There are ways to save, though: ${ways.join(", and ")}.`);
+    }
+    default:
+      return faq.answer[lang];
+  }
 }
 
 /* ---------- buttons ---------- */
@@ -44,19 +70,19 @@ function shipDay(now: number, lang: Lang): string {
 export function startButtons(lang: Lang): Button[] {
   const t = say(lang);
   return [
-    { label: t("🛍️ Lihat katalog", "🛍️ See catalog"), text: t("Lihat katalog", "Show me the catalog") },
-    { label: t("📦 Cek ongkir", "📦 Shipping cost"), text: t("Cek ongkir", "Shipping cost") },
-    { label: t("🧕 Cara order", "🧕 How to order"), text: t("Cara order gimana?", "How do I order?") },
+    { label: t("Lihat katalog", "See catalog"), text: t("Lihat katalog", "Show me the catalog") },
+    { label: t("Cek ongkir", "Shipping cost"), text: t("Cek ongkir", "Shipping cost") },
+    { label: t("Cara order", "How to order"), text: t("Cara order gimana?", "How do I order?") },
   ];
 }
 
 export function cartButtons(conv: Conv, lang: Lang): Button[] {
   const t = say(lang);
   return [
-    { label: t("✅ Checkout", "✅ Checkout"), text: "Checkout" },
-    { label: t("➕ Tambah produk", "➕ Add more"), text: t("Lihat katalog", "Show me the catalog") },
+    { label: "Checkout", text: "Checkout" },
+    { label: t("Tambah produk", "Add more"), text: t("Lihat katalog", "Show me the catalog") },
     ...(conv.cart.some((line) => findProduct(line.product)?.category === "pashmina") && !conv.cart.some((line) => line.product === "inner-ninja")
-      ? [{ label: t("🧣 + Inner hitam", "🧣 + Black inner"), text: t("Tambah 1 inner ninja hitam", "Add 1 black inner ninja") }]
+      ? [{ label: t("+ Inner hitam", "+ Black inner"), text: t("Tambah 1 inner ninja hitam", "Add 1 black inner ninja") }]
       : []),
   ];
 }
@@ -142,7 +168,10 @@ export function interpret(text: string, conv: Conv, world: World): Plan {
   const faq = matchFaq(n);
   if (faq?.id === "custom") return { actions: [{ type: "handoff", reason: "Pesanan custom / seragam" }], intent: { kind: "faq", faq } };
 
-  if (has(n, W.paid) && (awaiting || code)) return { actions: [{ type: "paid", ...(code ? { code } : {}) }], intent: { kind: "actions" } };
+  // "Sudah transfer" is a claim to check, with or without an order in this chat. Bare "paid" or "lunas" only counts when there is one.
+  const mine = world.orders.some((order) => order.convId === conv.id);
+  const claims = has(n, W.paid) && (awaiting || code || mine || has(n, W.paid.filter((word) => word !== "paid" && word !== "lunas")));
+  if (claims) return { actions: [{ type: "paid", ...(code ? { code } : {}) }], intent: { kind: "actions" } };
   if (code || has(n, W.track)) return { actions: [{ type: "track", ...(code ? { code } : {}) }], intent: { kind: "actions" } };
 
   // Answers to a question the assistant just asked.
@@ -195,6 +224,9 @@ export function interpret(text: string, conv: Conv, world: World): Plan {
   if (has(n, W.checkout) && conv.cart.length) return { actions: [{ type: "checkout" }], intent: { kind: "actions" } };
   if (has(n, W.cart)) return { actions: [], intent: { kind: "cart" } };
 
+  // "Ada promo atau gratis ongkir?" asks about the rules, not about a route.
+  if (faq?.id === "discount" && !city && !named.length) return { actions: [], intent: { kind: "faq", faq } };
+
   if (has(n, W.shipping) || (city && !named.length && n.split(" ").length <= 4) || (conv.pending?.kind === "city" && city)) {
     if (city) return { actions: [{ type: "shipping", city: city.key }], intent: { kind: "actions" }, pending: null };
     return { actions: [], intent: { kind: "ask-city" }, pending: { kind: "city" } };
@@ -211,6 +243,12 @@ export function interpret(text: string, conv: Conv, world: World): Plan {
       return { type: "show", product: hit.product.id, ...(variants.length ? { variant: variants[0]!.variant.name } : {}) } as Action;
     });
     return { actions, intent: { kind: "actions" } };
+  }
+
+  // "Kalau yang lilac?" right after a product was shown is about that product.
+  if (focusProduct && !faq && n.split(" ").length <= 5) {
+    const hits = findVariants(focusProduct, n);
+    if (hits.length) return { actions: [{ type: "show", product: focusProduct.id, variant: hits[0]!.variant.name }], intent: { kind: "actions" } };
   }
 
   const colour = findColour(n);
@@ -345,8 +383,8 @@ export function describe(results: Result[], conv: Conv, world: World, lang: Lang
           if (order.payment === "qris") {
             lines.push(
               t(
-                `Pesanan *${order.code}* sudah dibuat 🎉 Total *${rupiah(order.total)}*. Silakan scan QRIS di tagihan, bisa pakai semua e-wallet dan m-banking. Begitu pembayaran masuk, pesanan dikemas ${shipDay(now, lang)}.`,
-                `Order *${order.code}* is placed 🎉 Total *${rupiah(order.total)}*. Scan the QRIS on the invoice with any e-wallet or banking app. As soon as it's paid, we pack it ${shipDay(now, lang)}.`,
+                `Pesanan *${order.code}* sudah dibuat 🎉 Total *${rupiah(order.total)}*. Silakan scan QRIS di tagihan, bisa pakai semua e-wallet dan m-banking. Begitu pembayaran masuk, saya kabari di sini dan pesanan dikemas ${shipDay(now, lang)}.`,
+                `Order *${order.code}* is placed 🎉 Total *${rupiah(order.total)}*. Scan the QRIS on the invoice with any e-wallet or banking app. I'll confirm here as soon as it's paid, and we pack it ${shipDay(now, lang)}.`,
               ),
             );
           } else if (order.payment === "transfer") {
@@ -364,7 +402,6 @@ export function describe(results: Result[], conv: Conv, world: World, lang: Lang
               ),
             );
           }
-          if (order.payment !== "cod") buttons = [{ label: t("✅ Saya sudah bayar", "✅ I have paid"), text: t("Sudah bayar", "I have paid") }];
           break;
         }
         switch (result.problem) {
@@ -425,26 +462,32 @@ export function describe(results: Result[], conv: Conv, world: World, lang: Lang
           paid: t("sudah dibayar dan masuk antrean kemas", "paid and queued for packing"),
           packed: t("sedang dikemas", "being packed"),
           shipped: t(`sudah dikirim, resi *${order.resi}*`, `shipped, tracking number *${order.resi}*`),
+          cancelled: t("dibatalkan karena pembayaran belum kami terima", "cancelled because the payment didn't arrive"),
         }[order.status];
         lines.push(t(`Pesanan *${order.code}* atas nama ${order.name}: ${status}.`, `Order *${order.code}* for ${order.name}: ${status}.`));
         break;
       }
 
       case "paid": {
+        if (result.waiting) {
+          lines.push(
+            t(
+              `Saya cek dulu ya, Kak 🔎 Pembayaran untuk *${result.code}* belum terbaca di sistem. Kalau sudah scan atau transfer, biasanya masuk kurang dari satu menit dan saya langsung kabari di sini. Tagihannya saya kirim lagi di bawah.`,
+              `Let me check 🔎 The payment for *${result.code}* hasn't reached our system yet. Once you scan or transfer it usually shows up within a minute, and I'll confirm right here. Here's the invoice again.`,
+            ),
+          );
+          break;
+        }
         if (!result.ok) {
-          lines.push(t("Belum ada tagihan yang menunggu pembayaran di chat ini, Kak.", "There's no unpaid invoice in this chat."));
+          lines.push(
+            t(
+              "Saya belum menemukan tagihan yang menunggu pembayaran di chat ini, Kak 🙏 Kalau pesanannya dibuat dari nomor lain, kirim kode pesanannya (contoh: RH-7K2P), ya.",
+              "I can't find an unpaid invoice in this chat 🙏 If the order was placed from another number, send me its code (e.g. RH-7K2P).",
+            ),
+          );
           break;
         }
-        if (result.already) {
-          lines.push(t(`Pembayaran *${result.code}* sudah kami terima sebelumnya, Kak 🙏`, `We already have the payment for *${result.code}* 🙏`));
-          break;
-        }
-        lines.push(
-          t(
-            `Pembayaran *${result.code}* sudah masuk dan terverifikasi otomatis ✅ Terima kasih, Kak! Pesanan dikemas ${shipDay(now, lang)}, nomor resi akan saya kirim di chat ini.`,
-            `Payment for *${result.code}* received and verified automatically ✅ Thank you! We pack it ${shipDay(now, lang)} and I'll send the tracking number here.`,
-          ),
-        );
+        lines.push(t(`Pembayaran *${result.code}* sudah kami terima, Kak 🙏 Statusnya ada di bawah.`, `We already have the payment for *${result.code}* 🙏 Its status is below.`));
         break;
       }
 
@@ -532,7 +575,7 @@ export function quickTurn(text: string, conv: Conv, world: World, now: number, u
         const shown = results.find((result) => result.kind === "show" && result.product);
         const product = shown && shown.kind === "show" ? findProduct(shown.product!) : undefined;
         if (product && plan.intent.faq.id === "size") lines.push(t(`Ukuran *${product.name}*: ${product.specs.id}.`, `*${product.name}* sizing: ${product.specs.en}.`));
-        else lines.push(plan.intent.faq.answer[lang]);
+        else lines.push(faqAnswer(plan.intent.faq, w.settings, lang));
       }
       if (plan.intent.faq.id === "reseller") buttons = startButtons(lang).slice(0, 1);
       break;

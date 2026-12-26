@@ -95,7 +95,7 @@ export const paymentLabel: Record<Payment, { id: string; en: string }> = {
 
 /* ---------- common questions ---------- */
 
-export type FaqId = "hours" | "location" | "cod" | "returns" | "reseller" | "size" | "care" | "shipping-time" | "payment" | "custom";
+export type FaqId = "hours" | "location" | "cod" | "returns" | "reseller" | "size" | "care" | "shipping-time" | "payment" | "custom" | "discount";
 
 export type Faq = { id: FaqId; keywords: string[]; answer: { id: string; en: string } };
 
@@ -173,8 +173,16 @@ export const faqs: Faq[] = [
     },
   },
   {
+    id: "discount",
+    keywords: ["nego", "bisa kurang", "boleh kurang", "kurangin", "kurangi harga", "diskon", "potongan", "promo", "murahin", "harga pas", "gratis ongkir", "bebas ongkir", "free ongkir", "discount", "cheaper", "best price", "any deal", "voucher", "free shipping"],
+    answer: {
+      id: "Harganya sudah harga pas dan sama untuk semua pelanggan, Kak 🙏",
+      en: "Our prices are fixed and the same for every customer, sorry 🙏",
+    },
+  },
+  {
     id: "custom",
-    keywords: ["sablon", "bordir", "custom", "seragam", "logo", "pengajian", "souvenir", "seserahan"],
+    keywords: ["sablon", "bordir", "custom", "seragam", "logo", "pengajian", "souvenir", "seserahan", "embroider", "embroidery", "embroidered", "uniform", "uniforms", "bulk order", "gift set", "screen printing"],
     answer: {
       id: "Pesanan seragam, bordir nama, atau paket seserahan bisa, Kak. Detail desainnya akan dibantu langsung oleh Kak Rani, jadi chat ini saya teruskan ke admin, ya.",
       en: "Uniform orders, name embroidery and gift sets are possible. Rani will help with the design details herself, so I will pass this chat to the admin.",

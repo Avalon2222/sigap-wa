@@ -13,7 +13,7 @@ export type Customer = { name?: string; city?: string; address?: string };
 /** Where a conversation is in the ordering flow. */
 export type Stage = "browse" | "name" | "address" | "payment" | "awaiting";
 
-export type OrderStatus = "awaiting" | "paid" | "packed" | "shipped";
+export type OrderStatus = "awaiting" | "paid" | "packed" | "shipped" | "cancelled";
 
 export type Quote = {
   subtotal: number;
@@ -44,6 +44,9 @@ export type Order = {
   paidAt?: number;
   packedAt?: number;
   shippedAt?: number;
+  cancelledAt?: number;
+  /** When the owner last sent a payment reminder. */
+  remindedAt?: number;
   resi?: string;
   /** Placed outside the admin's hours. */
   afterHours: boolean;
@@ -64,6 +67,9 @@ export type Button = { label: string; text: string };
 
 export type Author = "customer" | "bot" | "admin" | "system";
 
+/** What the assistant did to produce a reply: the actions asked for and what the shop engine answered. */
+export type Trace = { actions: Action[]; results: Result[] };
+
 export type Msg = {
   id: string;
   from: Author;
@@ -75,6 +81,7 @@ export type Msg = {
   mode?: "ai" | "quick";
   /** Milliseconds the bot needed to answer. */
   ms?: number;
+  trace?: Trace;
 };
 
 export type Conv = {
@@ -106,6 +113,25 @@ export type World = {
   settings: Settings;
 };
 
+/* ---------- the owner's activity feed ---------- */
+
+export type LogKind = "answer" | "cart" | "shipping" | "order" | "paid" | "packed" | "shipped" | "cancelled" | "reminder" | "handoff" | "takeover" | "giveback" | "admin" | "stock" | "rule";
+
+/** One line of the live feed. Text is built in the reader's language when shown. */
+export type LogEntry = {
+  id: string;
+  at: number;
+  kind: LogKind;
+  /** Customer the line is about. */
+  who?: string;
+  convId?: string;
+  code?: string;
+  amount?: number;
+  /** Product, city, reason or rule, already readable. */
+  detail?: string;
+  on?: boolean;
+};
+
 /* ---------- actions: the only way a reply changes anything ---------- */
 
 export type Action =
@@ -124,7 +150,7 @@ export type AddProblem = "unknown_product" | "need_variant" | "unknown_variant" 
 export type CheckoutProblem = "empty" | "need_name" | "need_city" | "need_address" | "need_payment" | "cod_area" | "cod_off" | "stock";
 
 export type Result =
-  | { kind: "show"; product?: string; variant?: string; ok: boolean }
+  | { kind: "show"; product?: string; variant?: string; ok: boolean; left?: number }
   | { kind: "add"; ok: true; product: string; variant: string; qty: number; inCart: number }
   | { kind: "add"; ok: false; product?: string; variant?: string; qty: number; problem: AddProblem; left?: number; options?: string[] }
   | { kind: "remove"; ok: boolean; product: string; variant?: string }
@@ -135,7 +161,7 @@ export type Result =
   | { kind: "checkout"; ok: true; code: string }
   | { kind: "checkout"; ok: false; problem: CheckoutProblem; detail?: string }
   | { kind: "track"; ok: boolean; code?: string }
-  | { kind: "paid"; ok: boolean; code?: string; already?: boolean }
+  | { kind: "paid"; ok: boolean; code?: string; already?: boolean; waiting?: boolean }
   | { kind: "handoff"; reason: string };
 
 /** What the chat API answers. */
