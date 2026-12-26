@@ -94,4 +94,4 @@ QRIS dan nomor VA di demo ini hanya gambar contoh dan tidak bisa dipakai membaya
 
 ## Lisensi
 
-MIT. Proyek konsep oleh [ADFA STONES](https://adfastones.com/?ref=sigap-wa).
+Hak cipta dilindungi, bukan open source. Lihat [LICENSE](LICENSE). Proyek konsep oleh [ADFA STONES](https://adfastones.com/?ref=sigap-wa).
