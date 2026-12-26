@@ -6,13 +6,13 @@
 export type Variant = {
   /** Shown to customers and used in orders, e.g. "Sage" or "Sage · M". */
   name: string;
-  /** Fabric colour, used to draw the product. */
+  /** Fabric colour: the swatch dot, and the backdrop while the photo loads. */
   hex: string;
   /** Opening stock of the demo. */
   stock: number;
   /** Extra words customers use for this colour. */
   aliases?: string[];
-  /** Printed fabric: drawn with a small motif on top of the colour. */
+  /** Printed fabric. */
   motif?: "leaf" | "drizzle" | "flower";
 };
 
@@ -21,7 +21,6 @@ export type Product = {
   name: string;
   short: string;
   category: "pashmina" | "instan" | "segi-empat" | "khimar" | "gamis" | "aksesori";
-  shape: "shawl" | "square" | "instant" | "khimar" | "dress" | "inner" | "brooch";
   price: number;
   /** Grams, for the shipping estimate. */
   weight: number;
@@ -40,7 +39,6 @@ export const products: Product[] = [
     name: "Pashmina Ceruty Babydoll",
     short: "Pashmina Ceruty",
     category: "pashmina",
-    shape: "shawl",
     price: 45_000,
     weight: 150,
     aliases: ["pashmina ceruty", "ceruty babydoll", "ceruty", "babydoll", "pashmina babydoll"],
@@ -64,7 +62,6 @@ export const products: Product[] = [
     name: "Pashmina Kaos Rayon",
     short: "Pashmina Kaos",
     category: "pashmina",
-    shape: "shawl",
     price: 39_000,
     weight: 180,
     aliases: ["pashmina kaos", "kaos rayon", "pashmina rayon", "pashmina jersey", "kaos"],
@@ -85,7 +82,6 @@ export const products: Product[] = [
     name: "Bergo Instan Jersey",
     short: "Bergo Jersey",
     category: "instan",
-    shape: "instant",
     price: 55_000,
     weight: 200,
     aliases: ["bergo", "bergo instan", "jilbab instan", "hijab instan", "kerudung instan", "instan", "instant"],
@@ -107,7 +103,6 @@ export const products: Product[] = [
     name: "Segi Empat Voal Motif Rinai",
     short: "Voal Motif",
     category: "segi-empat",
-    shape: "square",
     price: 69_000,
     weight: 120,
     aliases: ["voal", "voal motif", "segi empat voal", "motif", "kerudung motif", "hijab motif"],
@@ -127,7 +122,6 @@ export const products: Product[] = [
     name: "Segi Empat Paris Premium",
     short: "Paris Premium",
     category: "segi-empat",
-    shape: "square",
     price: 25_000,
     weight: 100,
     aliases: ["paris", "segi empat paris", "paris premium", "kerudung paris", "segi empat", "segiempat"],
@@ -149,7 +143,6 @@ export const products: Product[] = [
     name: "Khimar Wolfis Syar'i",
     short: "Khimar Wolfis",
     category: "khimar",
-    shape: "khimar",
     price: 85_000,
     weight: 400,
     aliases: ["khimar", "khimar wolfis", "syari", "syar i", "jilbab syari", "wolfis"],
@@ -169,7 +162,6 @@ export const products: Product[] = [
     name: "Gamis Linen Senja",
     short: "Gamis Senja",
     category: "gamis",
-    shape: "dress",
     price: 189_000,
     weight: 600,
     aliases: ["gamis", "gamis linen", "gamis senja", "dress", "baju", "abaya"],
@@ -193,7 +185,6 @@ export const products: Product[] = [
     name: "Inner Ninja Rajut",
     short: "Inner Ninja",
     category: "aksesori",
-    shape: "inner",
     price: 15_000,
     weight: 50,
     aliases: ["inner", "ninja", "inner ninja", "ciput", "dalaman"],
@@ -213,7 +204,6 @@ export const products: Product[] = [
     name: "Bros Magnet Mutiara",
     short: "Bros Magnet",
     category: "aksesori",
-    shape: "brooch",
     price: 12_000,
     weight: 20,
     aliases: ["bros", "bros magnet", "magnet", "peniti", "brooch"],
@@ -239,6 +229,12 @@ export function findVariant(product: Product, name: string): Variant | undefined
 }
 
 /** Opening stock as a nested map: productId -> variant name -> count. */
+/** Where the photo of a colour lives. Sizes of one colour share a photo. */
+export function photoPath(product: Product, variant: Variant, size: 200 | 640): string {
+  const slug = variant.name.split(" · ")[0]!.toLowerCase().replace(/\s+/g, "-");
+  return `/products/${product.id}/${slug}-${size}.webp`;
+}
+
 export function openingStock(): Record<string, Record<string, number>> {
   return Object.fromEntries(products.map((product) => [product.id, Object.fromEntries(product.variants.map((variant) => [variant.name, variant.stock]))]));
 }

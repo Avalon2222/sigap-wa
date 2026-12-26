@@ -145,7 +145,7 @@ export function apply(conv: Conv, world: World, actions: Action[], now: number):
           const variant = action.variant ? findVariant(product, action.variant) : undefined;
           cards.push({ type: "product", id: product.id, stock: productStock(w.stock, product.id), ...(variant ? { focus: variant.name } : {}) });
           c.focus = { product: product.id, ...(variant ? { variant: variant.name } : {}) };
-          results.push({ kind: "show", product: product.id, variant: variant?.name, ok: true });
+          results.push({ kind: "show", product: product.id, variant: variant?.name, ok: true, ...(variant ? { left: stockOf(w.stock, product.id, variant.name) } : {}) });
         } else if (action.variant) {
           const colour = normalize(action.variant);
           const matches = products.flatMap((p) =>
@@ -333,26 +333,28 @@ export function apply(conv: Conv, world: World, actions: Action[], now: number):
 
       case "track": {
         const mine = w.orders.filter((order) => order.convId === c.id);
-        const order = action.code ? w.orders.find((o) => o.code === action.code!.toUpperCase()) : mine[0];
+        const order = action.code ? w.orders.find((o) => o.code === action.code!.toUpperCase()) : (mine.find((o) => o.status !== "cancelled") ?? mine[0]);
         if (order) cards.push({ type: "status", code: order.code, status: order.status });
         results.push({ kind: "track", ok: Boolean(order), code: order?.code ?? action.code });
         break;
       }
 
       case "paid": {
-        const order = action.code ? w.orders.find((o) => o.code === action.code) : w.orders.find((o) => o.convId === c.id && o.status === "awaiting");
+        // A customer saying "I have paid" never settles an order: only the payment
+        // system (or the owner) does. The claim is checked against the order instead.
+        const mine = w.orders.filter((o) => o.convId === c.id && o.status !== "cancelled");
+        const order = action.code ? w.orders.find((o) => o.code === action.code) : (mine.find((o) => o.status === "awaiting") ?? mine[0]);
         if (!order) {
           results.push({ kind: "paid", ok: false });
           break;
         }
-        if (order.status !== "awaiting") {
-          results.push({ kind: "paid", ok: true, code: order.code, already: true });
+        if (order.status === "awaiting") {
+          cards.push({ type: "invoice", code: order.code });
+          results.push({ kind: "paid", ok: false, code: order.code, waiting: true });
           break;
         }
-        w = { ...w, orders: w.orders.map((o) => (o.code === order.code ? { ...o, status: "paid", paidAt: now } : o)) };
-        c.stage = "browse";
-        cards.push({ type: "status", code: order.code, status: "paid" });
-        results.push({ kind: "paid", ok: true, code: order.code });
+        cards.push({ type: "status", code: order.code, status: order.status });
+        results.push({ kind: "paid", ok: true, code: order.code, already: true });
         break;
       }
 
@@ -376,12 +378,20 @@ export function apply(conv: Conv, world: World, actions: Action[], now: number):
   return { conv: c, world: w, results, cards: unique.reverse() };
 }
 
-/* ---------- the owner moves an order along ---------- */
+/* ---------- payments and the owner's steps ---------- */
 
-const NEXT: Partial<Record<OrderStatus, OrderStatus>> = { paid: "packed", packed: "shipped" };
+const NEXT: Partial<Record<OrderStatus, OrderStatus>> = { awaiting: "paid", paid: "packed", packed: "shipped" };
 
 export function nextStatus(status: OrderStatus): OrderStatus | undefined {
   return NEXT[status];
+}
+
+/** The payment system reports money received. In a real setup this is the gateway's webhook. */
+export function confirmPayment(world: World, code: string, now: number): { world: World; order?: Order } {
+  const order = world.orders.find((o) => o.code === code);
+  if (!order || order.status !== "awaiting") return { world };
+  const updated: Order = { ...order, status: "paid", paidAt: now };
+  return { world: { ...world, orders: world.orders.map((o) => (o.code === code ? updated : o)) }, order: updated };
 }
 
 export function advanceOrder(world: World, code: string, now: number): { world: World; order?: Order } {
@@ -395,6 +405,32 @@ export function advanceOrder(world: World, code: string, now: number): { world: 
   return { world: { ...world, orders: world.orders.map((o) => (o.code === code ? updated : o)) }, order: updated };
 }
 
+/** An unpaid order is cancelled and its items go back on the shelf. */
+export function cancelOrder(world: World, code: string, now: number): { world: World; order?: Order } {
+  const order = world.orders.find((o) => o.code === code);
+  if (!order || order.status !== "awaiting") return { world };
+  const updated: Order = { ...order, status: "cancelled", cancelledAt: now };
+  const stock: Stock = { ...world.stock };
+  for (const line of order.lines) stock[line.product] = { ...stock[line.product], [line.variant]: stockOf(stock, line.product, line.variant) + line.qty };
+  return { world: { ...world, stock, orders: world.orders.map((o) => (o.code === code ? updated : o)) }, order: updated };
+}
+
+export function markReminded(world: World, code: string, now: number): { world: World; order?: Order } {
+  const order = world.orders.find((o) => o.code === code);
+  if (!order || order.status !== "awaiting") return { world };
+  const updated: Order = { ...order, remindedAt: now };
+  return { world: { ...world, orders: world.orders.map((o) => (o.code === code ? updated : o)) }, order: updated };
+}
+
 export function zoneById(id: string): Zone | undefined {
   return zones.find((zone) => zone.id === id);
+}
+
+/** When a paid order leaves the warehouse, in words. */
+export function shipDay(now: number, lang: "id" | "en"): string {
+  const date = new Date(now + WIB_OFFSET);
+  const day = date.getUTCDay();
+  if (day !== 0 && wibHour(now) < store.shipCutoff) return lang === "id" ? "hari ini" : "today";
+  if (day === 6 || day === 0) return lang === "id" ? "hari Senin" : "on Monday";
+  return lang === "id" ? "besok pagi" : "tomorrow morning";
 }

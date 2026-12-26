@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { zones } from "../src/data/store.ts";
-import { advanceOrder, apply, isAfterHours, makeCode, quote, rupiah, tidyName, uniqueCodeFor } from "../src/lib/engine.ts";
+import { advanceOrder, apply, cancelOrder, confirmPayment, isAfterHours, makeCode, markReminded, quote, rupiah, tidyName, uniqueCodeFor } from "../src/lib/engine.ts";
+import { notifyStatus, reminderMsg } from "../src/lib/notify.ts";
 import { DAYTIME, NIGHT, freshConv, freshWorld } from "./helpers.ts";
 
 const zone = (id: string) => zones.find((z) => z.id === id)!;
@@ -89,23 +90,49 @@ test("COD only inside Malang and only when switched on", () => {
   assert.ok(off.results[0]!.kind === "checkout" && !off.results[0]!.ok && off.results[0]!.problem === "cod_off");
 });
 
-test("payment confirmation and the owner's status steps", () => {
+test("only the payment system settles an order; then the owner's steps", () => {
   let world = freshWorld();
   const conv = { ...freshConv(), cart: [{ product: "segi-voal", variant: "Motif Daun", qty: 1 }], customer: { name: "Rani", city: "surabaya", address: "Jl. Darmo 8, Surabaya" } };
   const placed = apply(conv, world, [{ type: "checkout", payment: "qris" }], DAYTIME);
   world = placed.world;
   const code = world.orders[0]!.code;
-  const paid = apply(placed.conv, world, [{ type: "paid" }], DAYTIME + 1000);
-  assert.equal(paid.world.orders[0]!.status, "paid");
-  const again = apply(paid.conv, paid.world, [{ type: "paid", code }], DAYTIME + 2000);
+  const claim = apply(placed.conv, world, [{ type: "paid" }], DAYTIME + 1000);
+  assert.equal(claim.world.orders[0]!.status, "awaiting", "a claim changes nothing");
+  assert.ok(claim.results[0]!.kind === "paid" && claim.results[0]!.waiting && !claim.results[0]!.ok);
+  const settled = confirmPayment(world, code, DAYTIME + 2000);
+  assert.equal(settled.order!.status, "paid");
+  assert.equal(settled.order!.paidAt, DAYTIME + 2000);
+  assert.equal(confirmPayment(settled.world, code, DAYTIME + 2500).order, undefined, "a payment is only taken once");
+  const again = apply(placed.conv, settled.world, [{ type: "paid", code }], DAYTIME + 3000);
   assert.ok(again.results[0]!.kind === "paid" && again.results[0]!.already);
-  let w = paid.world;
+  let w = settled.world;
   w = advanceOrder(w, code, DAYTIME + 3000).world;
   assert.equal(w.orders[0]!.status, "packed");
   w = advanceOrder(w, code, DAYTIME + 4000).world;
   assert.equal(w.orders[0]!.status, "shipped");
   assert.match(w.orders[0]!.resi!, /^DEMO\d{10}$/);
   assert.equal(advanceOrder(w, code, DAYTIME + 5000).world.orders[0]!.status, "shipped", "shipped is the last step");
+});
+
+test("an unpaid order can be reminded or cancelled, and cancelling returns the stock", () => {
+  const world = freshWorld();
+  const conv = { ...freshConv(), cart: [{ product: "bergo-jersey", variant: "Maroon", qty: 3 }], customer: { name: "Nadia Putri", city: "surabaya", address: "Jl. Darmo 8, Surabaya" } };
+  const placed = apply(conv, world, [{ type: "checkout", payment: "transfer" }], NIGHT);
+  const code = placed.world.orders[0]!.code;
+  assert.equal(placed.world.stock["bergo-jersey"]!["Maroon"], 1);
+  const reminded = markReminded(placed.world, code, DAYTIME);
+  assert.equal(reminded.order!.remindedAt, DAYTIME);
+  const nudge = reminderMsg(reminded.order!, "id", DAYTIME);
+  assert.match(nudge.text, /Kak Nadia/);
+  assert.deepEqual(nudge.cards, [{ type: "invoice", code }]);
+  const cancelled = cancelOrder(reminded.world, code, DAYTIME + 1000);
+  assert.equal(cancelled.order!.status, "cancelled");
+  assert.equal(cancelled.world.stock["bergo-jersey"]!["Maroon"], 4, "the three pieces are back");
+  assert.match(notifyStatus(cancelled.order!, "id", DAYTIME + 1000)!.text, /kami batalkan/);
+  assert.equal(cancelOrder(cancelled.world, code, DAYTIME + 2000).order, undefined, "cancelling twice does nothing");
+  assert.equal(advanceOrder(cancelled.world, code, DAYTIME + 3000).world.orders[0]!.status, "cancelled", "a cancelled order does not move");
+  const paid = confirmPayment(placed.world, code, DAYTIME);
+  assert.equal(cancelOrder(paid.world, code, DAYTIME + 1000).order, undefined, "a paid order cannot be cancelled this way");
 });
 
 test("order codes are short, readable and unique", () => {

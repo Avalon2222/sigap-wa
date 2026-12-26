@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { confirmPayment } from "../src/lib/engine.ts";
+import { notifyStatus } from "../src/lib/notify.ts";
+import { faqAnswer } from "../src/lib/quick.ts";
+import { faqs } from "../src/data/store.ts";
 import { seed } from "../src/lib/seed.ts";
-import { DAYTIME, NIGHT, chat } from "./helpers.ts";
+import { traceSteps } from "../src/lib/trace.ts";
+import { DAYTIME, NIGHT, chat, freshWorld } from "./helpers.ts";
 
 test("a whole order at night, in Indonesian", () => {
   const { turns, world, conv } = chat(
@@ -20,10 +25,19 @@ test("a whole order at night, in Indonesian", () => {
   assert.deepEqual(turns[5]!.buttons.map((b) => b.label), ["QRIS", "Transfer bank"], "no COD outside Malang");
   assert.ok(turns[6]!.cards.some((card) => card.type === "invoice"));
   assert.match(turns[6]!.text, /besok pagi/, "paid at night ships the next morning");
-  assert.equal(world.orders[0]!.status, "paid");
+  assert.equal(world.orders[0]!.status, "awaiting", "saying 'sudah bayar' does not settle the order");
+  assert.match(turns[7]!.text, /belum terbaca di sistem/);
+  assert.ok(turns[7]!.cards.some((card) => card.type === "invoice"), "the invoice is shown again");
   assert.equal(world.orders[0]!.total, 133_000);
   assert.equal(world.stock["pashmina-ceruty"]!["Sage"], 12);
-  assert.equal(conv.stage, "browse");
+  assert.equal(conv.stage, "awaiting");
+
+  // The payment arrives from the gateway; only then is the order paid.
+  const settled = confirmPayment(world, world.orders[0]!.code, NIGHT + 600_000);
+  assert.equal(settled.order!.status, "paid");
+  assert.match(notifyStatus(settled.order!, "id", NIGHT + 600_000)!.text, /terverifikasi otomatis/);
+  const after = chat(["sudah bayar kak"], NIGHT + 660_000, { conv, world: settled.world });
+  assert.match(after.turns[0]!.text, /sudah kami terima/);
 });
 
 test("the same flow in English, with the product remembered", () => {
@@ -33,7 +47,8 @@ test("the same flow in English, with the product remembered", () => {
   assert.match(turns[4]!.text, /How would you like to pay/, "a house number is not read as a quantity");
   assert.match(turns[5]!.text, /transfer exactly/);
   assert.equal(world.orders[0]!.payment, "transfer");
-  assert.equal(world.orders[0]!.status, "paid");
+  assert.equal(world.orders[0]!.status, "awaiting");
+  assert.match(turns[6]!.text, /hasn't reached our system/);
 });
 
 test("sold out, short stock and a size question", () => {
@@ -73,6 +88,33 @@ test("complaints and custom orders go to the admin; FAQs are answered", () => {
   assert.equal(custom.conv.flag, "Pesanan custom / seragam");
 });
 
+test("answers follow the rules the owner switched on", () => {
+  const off = { ...freshWorld(), settings: { cod: false, freeShipping: false, reseller: false } };
+  const closed = chat(["bisa cod?", "ada harga reseller?", "bisa kurang ga kak?", "bayarnya gimana?"], DAYTIME, { world: off });
+  assert.match(closed.turns[0]!.text, /COD sedang tidak tersedia/);
+  assert.match(closed.turns[1]!.text, /ditutup sementara/);
+  assert.match(closed.turns[2]!.text, /belum ada promo/);
+  assert.doesNotMatch(closed.turns[3]!.text, /COD/);
+
+  const open = chat(["bisa kurang ga kak?", "boleh nego?"], DAYTIME);
+  assert.match(open.turns[0]!.text, /harga pas/);
+  assert.match(open.turns[0]!.text, /12 pcs atau lebih/);
+  assert.match(open.turns[0]!.text, /gratis ongkir se-Jawa/);
+  assert.match(open.turns[1]!.text, /harga pas/);
+  for (const faq of faqs) for (const lang of ["id", "en"] as const) assert.ok(faqAnswer(faq, off.settings, lang).length > 20, `${faq.id} ${lang}`);
+});
+
+test("every reply can be explained step by step", () => {
+  const { turns } = chat(["pashmina ceruty sage masih ada?", "mau 20 bergo maroon", "jam buka?", "checkout"]);
+  const steps = turns.map((turn) => traceSteps({ actions: [], results: turn.results }, "id"));
+  assert.match(steps[0]![0]!.text, /Pashmina Ceruty Sage: sisa 14 pcs/);
+  assert.equal(steps[1]![0]!.tone, "stop");
+  assert.match(steps[1]![0]!.text, /tinggal 4 pcs/);
+  assert.equal(steps[2]![0]!.tone, "info");
+  assert.match(steps[3]![0]!.text, /keranjang kosong/);
+  assert.match(traceSteps({ actions: [], results: turns[0]!.results }, "en")[0]!.text, /14 left/);
+});
+
 test("removing items and clearing the cart", () => {
   const { turns } = chat(["mau 2 bergo hitam dan 1 bros gold", "ga jadi bros", "keranjang", "kosongkan keranjang"]);
   assert.equal(turns[1]!.conv.cart.length, 1);
@@ -82,8 +124,14 @@ test("removing items and clearing the cart", () => {
 
 test("last night's chats build a believable dashboard", () => {
   const now = Date.UTC(2026, 11, 19, 3, 30); // 10:30 WIB
-  const { world, convs } = seed(now);
+  const { world, convs, log } = seed(now);
   assert.equal(convs.length, 5);
+  assert.ok(log.length >= 10, "the feed tells what happened overnight");
+  assert.ok(log.every((entry, index) => index === 0 || log[index - 1]!.at >= entry.at), "newest first");
+  assert.equal(log.filter((entry) => entry.kind === "order").length, 4);
+  assert.equal(log.filter((entry) => entry.kind === "paid").length, 2, "two payments came through the gateway");
+  assert.ok(log.some((entry) => entry.kind === "handoff"));
+  assert.ok(convs.every((conv) => conv.messages.every((message) => message.from !== "customer" || !/sudah bayar|have paid/i.test(message.text))), "payments are events, not claims");
   assert.equal(world.orders.length, 4);
   assert.ok(world.orders.every((order) => order.afterHours), "every seeded order came in while the shop was closed");
   assert.deepEqual(world.orders.map((order) => order.status).sort(), ["awaiting", "packed", "paid", "shipped"]);

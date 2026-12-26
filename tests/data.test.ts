@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { products } from "../src/data/catalog.ts";
+import { existsSync } from "node:fs";
+import { photoPath, products } from "../src/data/catalog.ts";
 import { faqs, zones } from "../src/data/store.ts";
 import { COPY } from "../src/lib/i18n.ts";
 
@@ -21,6 +22,12 @@ test("every product is complete in both languages", () => {
     }
     if (product.variants.some((variant) => variant.stock === 0)) assert.ok(product.restock, `${product.id} needs a restock date for sold-out colours`);
   }
+});
+
+test("every colour has its photo in both sizes", () => {
+  for (const product of products)
+    for (const variant of product.variants)
+      for (const size of [200, 640] as const) assert.ok(existsSync(new URL(`../public${photoPath(product, variant, size)}`, import.meta.url)), photoPath(product, variant, size));
 });
 
 test("a city belongs to exactly one shipping zone", () => {

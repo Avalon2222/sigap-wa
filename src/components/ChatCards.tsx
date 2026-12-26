@@ -3,13 +3,13 @@
 import { useState } from "react";
 import { findProduct } from "@/data/catalog";
 import { cityLabel, paymentLabel, zones } from "@/data/store";
-import { rupiah } from "@/lib/engine";
+import { rupiah, wibClock } from "@/lib/engine";
 import type { Copy } from "@/lib/i18n";
 import type { Card, Lang, Order, World } from "@/lib/types";
-import { ProductArt, Swatch } from "./Art";
 import { IconAlert, IconCheck, IconCopy, IconTruck } from "./icons";
+import { ProductPhoto, Swatch } from "./Photo";
 
-type Ctx = { world: World; lang: Lang; t: Copy; onSend: (text: string) => void; disabled?: boolean };
+type Ctx = { world: World; lang: Lang; t: Copy; onSend: (text: string) => void; onPay: (code: string) => void; disabled?: boolean };
 
 export function ChatCard({ card, ...ctx }: Ctx & { card: Card }) {
   switch (card.type) {
@@ -44,6 +44,8 @@ export function ChatCard({ card, ...ctx }: Ctx & { card: Card }) {
   }
 }
 
+const orderText = (lang: Lang, short: string, variant: string) => (lang === "id" ? `Mau 1 ${short} ${variant.replace(" · ", " ")}` : `I'd like 1 ${short} ${variant.replace(" · ", " ")}`);
+
 function Catalog({ ids, t, lang, onSend, disabled, world }: Ctx & { ids: string[] }) {
   return (
     <div className="wc-rail" role="list">
@@ -51,18 +53,20 @@ function Catalog({ ids, t, lang, onSend, disabled, world }: Ctx & { ids: string[
         const product = findProduct(id);
         if (!product) return null;
         const ready = product.variants.filter((v) => (world.stock[id]?.[v.name] ?? 0) > 0);
+        const shown = ready[0] ?? product.variants[0]!;
+        const colours = [...new Map(product.variants.map((v) => [v.hex + (v.motif ?? ""), v])).values()];
         return (
           <div className="wc wc-mini" key={id} role="listitem">
-            <ProductArt product={product} size={96} className="wc-mini-art" />
+            <ProductPhoto product={product} variant={shown} use="card" />
             <b>{product.short}</b>
             <span className="wc-price">{rupiah(product.price)}</span>
-            <span className="wc-dots" aria-label={`${ready.length} ${t.colourIn}`}>
-              {product.variants.slice(0, 6).map((v) => (
-                <Swatch key={v.name} variant={v} size={10} />
+            <span className="wc-dots" aria-label={`${colours.length} ${t.colours.toLowerCase()}`}>
+              {colours.slice(0, 6).map((v) => (
+                <Swatch key={v.name} product={product} variant={v} size={10} />
               ))}
             </span>
-            <button type="button" className="wc-btn" disabled={disabled} onClick={() => onSend(lang === "id" ? `${product.short} ready warna apa aja?` : `Which colours of the ${product.short} are in stock?`)}>
-              {t.ask}
+            <button type="button" className="wc-btn" disabled={disabled} onClick={() => onSend(lang === "id" ? `${product.short} ready warna apa saja?` : `Which colours of the ${product.short} are in stock?`)}>
+              {t.view}
             </button>
           </div>
         );
@@ -79,30 +83,27 @@ function ProductCard({ id, stock, focus, t, lang, onSend, disabled }: Ctx & { id
   const left = stock[variant.name] ?? 0;
   return (
     <div className="wc wc-product">
-      <ProductArt product={product} variant={variant} size={220} className="wc-art" />
+      <div className="wc-shot">
+        <ProductPhoto product={product} variant={variant} use="full" />
+        <span className={`wc-left${left <= 0 ? " is-out" : left <= 3 ? " is-low" : ""}`}>{left <= 0 ? t.soldOut : `${left} ${t.pcs}`}</span>
+      </div>
       <div className="wc-body">
         <b className="wc-title">{product.name}</b>
         <span className="wc-price">{rupiah(product.price)}</span>
         <span className="wc-specs">{product.specs[lang]}</span>
-        <div className="wc-variants" role="radiogroup" aria-label={t.colourIn}>
+        <div className="wc-variants" role="radiogroup" aria-label={t.colours}>
           {product.variants.map((v) => {
             const n = stock[v.name] ?? 0;
             return (
               <button type="button" key={v.name} role="radio" aria-checked={v.name === variant.name} className={`wc-chip${v.name === variant.name ? " is-on" : ""}${n <= 0 ? " is-out" : ""}`} onClick={() => setPicked(v.name)}>
-                <Swatch variant={v} size={12} />
+                <Swatch product={product} variant={v} size={12} />
                 {v.name}
-                <em>{n <= 0 ? t.soldOut : n}</em>
               </button>
             );
           })}
         </div>
-        <button
-          type="button"
-          className="wc-btn wc-btn-solid"
-          disabled={disabled || left <= 0}
-          onClick={() => onSend(lang === "id" ? `Mau 1 ${product.short} ${variant.name.replace(" · ", " ")}` : `I'd like 1 ${product.short} ${variant.name.replace(" · ", " ")}`)}
-        >
-          {left <= 0 ? t.soldOut : `${t.addToCart} ${variant.name}`}
+        <button type="button" className="wc-btn wc-btn-solid" disabled={disabled || left <= 0} onClick={() => onSend(orderText(lang, product.short, variant.name))}>
+          {left <= 0 ? `${variant.name} · ${t.soldOut.toLowerCase()}` : `${t.order} ${variant.name}`}
         </button>
       </div>
     </div>
@@ -113,20 +114,14 @@ function ColourCard({ colour, matches, t, lang, onSend, disabled }: Ctx & { colo
   return (
     <div className="wc wc-list">
       <div className="wc-head">
-        {t.colourIn} {colour}
+        {t.colourOf} {colour}
       </div>
       {matches.map((match) => {
         const product = findProduct(match.product)!;
         const variant = product.variants.find((v) => v.name === match.variant)!;
         return (
-          <button
-            type="button"
-            className="wc-row"
-            key={`${match.product}-${match.variant}`}
-            disabled={disabled || match.stock <= 0}
-            onClick={() => onSend(lang === "id" ? `Mau 1 ${product.short} ${variant.name.replace(" · ", " ")}` : `I'd like 1 ${product.short} ${variant.name.replace(" · ", " ")}`)}
-          >
-            <ProductArt product={product} variant={variant} size={40} />
+          <button type="button" className="wc-row" key={`${match.product}-${match.variant}`} disabled={disabled || match.stock <= 0} onClick={() => onSend(orderText(lang, product.short, variant.name))}>
+            <ProductPhoto product={product} variant={variant} />
             <span className="wc-row-main">
               <b>{product.name}</b>
               <small>
@@ -145,15 +140,18 @@ function CartCard({ card, t }: Ctx & { card: Extract<Card, { type: "cart" }> }) 
   const q = card.quote;
   return (
     <div className="wc wc-receipt">
-      <div className="wc-head">🛒 {t.cart}</div>
+      <div className="wc-head">{t.cart}</div>
       {card.lines.map((line) => {
         const product = findProduct(line.product)!;
         const variant = product.variants.find((v) => v.name === line.variant);
         return (
           <div className="wc-line" key={`${line.product}-${line.variant}`}>
-            {variant && <Swatch variant={variant} size={10} />}
+            <ProductPhoto product={product} variant={variant} />
             <span>
-              {line.qty}× {product.short} <small>{line.variant}</small>
+              {product.short}
+              <small>
+                {line.variant} · {line.qty} × {rupiah(line.price)}
+              </small>
             </span>
             <b>{rupiah(line.price * line.qty)}</b>
           </div>
@@ -174,7 +172,7 @@ function CartCard({ card, t }: Ctx & { card: Extract<Card, { type: "cart" }> }) 
           <span>
             {t.shipping} {cityLabel(card.city)} · {q.weightKg} kg
           </span>
-          <span>{q.shipping ? rupiah(q.shipping) : <b className="is-good">{t.free}</b>}</span>
+          <span className={q.shipping ? "" : "is-good"}>{q.shipping ? rupiah(q.shipping) : t.free}</span>
         </div>
       )}
       <div className="wc-sum wc-total">
@@ -190,10 +188,10 @@ function ShippingCard({ card, t, lang }: Ctx & { card: Extract<Card, { type: "sh
   const eta = card.days[0] === card.days[1] ? `${card.days[0]}` : `${card.days[0]}–${card.days[1]}`;
   return (
     <div className="wc wc-ship">
-      <IconTruck size={22} />
+      <IconTruck size={20} />
       <div>
         <small>
-          Malang → {cityLabel(card.city)} · {zone.label[lang]}
+          Malang – {cityLabel(card.city)} · {zone.label[lang]}
         </small>
         <b>{card.free ? t.free : `${rupiah(card.perKg)}${t.perKg}`}</b>
         <small>
@@ -233,36 +231,50 @@ function FakeQr({ seed }: { seed: string }) {
       {finder(size - 7, 0)}
       {finder(0, size - 7)}
       <rect x="7.5" y="10.5" width="10" height="4" rx="1" fill="#fff" />
-      <text x="12.5" y="13.6" textAnchor="middle" fontSize="2.6" fontWeight="800" fill="#c0392b" fontFamily="system-ui, sans-serif">
+      <text x="12.5" y="13.6" textAnchor="middle" fontSize="2.6" fontWeight="800" fill="#b3261e" fontFamily="system-ui, sans-serif">
         DEMO
       </text>
     </svg>
   );
 }
 
-function Invoice({ order, t, lang }: Ctx & { order: Order }) {
+export function vaNumber(order: Order): string {
+  return `8808 0000 ${order.code.slice(3)}`;
+}
+
+function Invoice({ order, t, lang, onPay, disabled }: Ctx & { order: Order }) {
   const [copied, setCopied] = useState(false);
-  const paid = order.status !== "awaiting";
-  const va = `8808 0000 ${order.code.slice(3)}`;
+  const open = order.status === "awaiting";
+  const cancelled = order.status === "cancelled";
+  const va = vaNumber(order);
   return (
-    <div className={`wc wc-invoice${paid ? " is-paid" : ""}`}>
+    <div className={`wc wc-invoice${open ? "" : cancelled ? " is-cancelled" : " is-paid"}`}>
       <div className="wc-inv-head">
         <span>{t.invoice}</span>
-        <b>{order.code}</b>
+        <code>{order.code}</code>
       </div>
       <div className="wc-inv-total">
-        <small>{t.total}</small>
         <strong>{rupiah(order.total)}</strong>
-        {order.quote.shipping === 0 && <em className="is-good">{t.shipping}: {t.free}</em>}
+        <small>
+          {t.payBy} · {paymentLabel[order.payment][lang]}
+        </small>
       </div>
-      {order.payment === "qris" && !paid && (
-        <div className="wc-qr">
-          <FakeQr seed={order.code} />
-          <small>{t.scan}</small>
-          <small className="wc-demo">{t.qrisDemo}</small>
+      {!open && order.payment !== "cod" && (
+        <div className={`stamp${cancelled ? " is-off" : ""}`}>
+          {cancelled ? t.stampCancelled : t.stampPaid}
+          {!cancelled && order.paidAt ? <small>{wibClock(order.paidAt, lang)} WIB</small> : null}
         </div>
       )}
-      {order.payment === "transfer" && !paid && (
+      {order.payment === "qris" && open && (
+        <div className="wc-qr">
+          <FakeQr seed={order.code} />
+          <div>
+            <small>{t.scan}</small>
+            <small className="wc-demo">{t.qrisDemo}</small>
+          </div>
+        </div>
+      )}
+      {order.payment === "transfer" && open && (
         <div className="wc-va">
           <small>{t.vaDemo}</small>
           <div>
@@ -274,46 +286,46 @@ function Invoice({ order, t, lang }: Ctx & { order: Order }) {
                 window.setTimeout(() => setCopied(false), 1600);
               }}
             >
-              <IconCopy size={14} /> {copied ? t.copied : t.copy}
+              <IconCopy size={13} /> {copied ? t.copied : t.copy}
             </button>
           </div>
           <small>{t.transferExact}</small>
         </div>
       )}
       {order.payment === "cod" && <p className="wc-note">{t.codNote}</p>}
-      <div className="wc-inv-foot">
-        <span>
-          {t.payBy} {paymentLabel[order.payment][lang]}
-        </span>
-        {paid && (
-          <span className="wc-paid">
-            <IconCheck size={14} /> {t.status.paid}
-          </span>
-        )}
-      </div>
+      {open && order.payment !== "cod" && (
+        <button type="button" className="wc-btn wc-btn-solid wc-pay" disabled={disabled} data-pay={order.code} onClick={() => onPay(order.code)}>
+          {t.payNow}
+          <small>{t.payNowNote}</small>
+        </button>
+      )}
     </div>
   );
 }
 
 function StatusCard({ order, status, t }: Ctx & { order: Order; status: Order["status"] }) {
   // The card shows the status at the time of the message, like a real chat log.
-  const reached = { awaiting: 0, paid: 1, packed: 2, shipped: 3 }[status];
+  const reached = { awaiting: 0, paid: 1, packed: 2, shipped: 3, cancelled: -1 }[status];
   return (
     <div className="wc wc-status">
       <div className="wc-head">
-        {t.orderStatus} · <b>{order.code}</b>
+        {t.orderStatus} <code>{order.code}</code>
       </div>
-      <ol className="steps">
-        {t.statusSteps.map((label, index) => (
-          <li key={label} className={index <= reached ? "is-done" : ""}>
-            <span className="dot">{index <= reached ? <IconCheck size={11} /> : null}</span>
-            {label}
-          </li>
-        ))}
-      </ol>
+      {status === "cancelled" ? (
+        <p className="wc-note">{t.status.cancelled}</p>
+      ) : (
+        <ol className="steps">
+          {t.statusSteps.map((label, index) => (
+            <li key={label} className={index <= reached ? "is-done" : ""}>
+              <span className="dot">{index <= reached ? <IconCheck size={10} /> : null}</span>
+              {label}
+            </li>
+          ))}
+        </ol>
+      )}
       {order.resi && status === "shipped" && (
         <p className="wc-note">
-          Resi <code>{order.resi}</code>
+          {t.resi} <code>{order.resi}</code>
         </p>
       )}
     </div>

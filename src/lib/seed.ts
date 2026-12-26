@@ -1,9 +1,10 @@
 import { openingStock } from "../data/catalog.ts";
 import { defaultSettings, store } from "../data/store.ts";
-import { advanceOrder, isAfterHours } from "./engine.ts";
+import { advanceOrder, confirmPayment, isAfterHours } from "./engine.ts";
+import { logForOrder, logFromResults, pushLog } from "./log.ts";
 import { notifyStatus } from "./notify.ts";
-import { quickTurn } from "./quick.ts";
-import type { Conv, Lang, Msg, World } from "./types.ts";
+import { interpret, quickTurn } from "./quick.ts";
+import type { Conv, Lang, LogEntry, Msg, World } from "./types.ts";
 
 /**
  * Last night at Rinai Hijab: a few chats that came in while the shop was closed,
@@ -18,11 +19,14 @@ type Script = {
   lang: Lang;
   /** Minutes after 21:00 WIB of the night. */
   start: number;
-  messages: string[];
+  /** What the customer typed. `PAY` is the moment the payment arrives from the gateway. */
+  messages: (string | typeof PAY)[];
   /** Steps the owner already took on the resulting order this morning. */
   advance?: number;
   tags?: string[];
 };
+
+const PAY = { pay: true } as const;
 
 const SCRIPTS: Script[] = [
   {
@@ -31,7 +35,7 @@ const SCRIPTS: Script[] = [
     phone: "+62 812-5550-0147",
     lang: "id",
     start: 107,
-    messages: ["kak pashmina ceruty sage ready?", "mau 2 ya kak", "checkout", "Dinda Ayu", "Jl. Setia Budi No. 21, Medan Sunggal, Medan", "qris", "sudah bayar"],
+    messages: ["kak pashmina ceruty sage ready?", "mau 2 ya kak", "checkout", "Dinda Ayu", "Jl. Setia Budi No. 21, Medan Sunggal, Medan", "qris", PAY],
   },
   {
     id: "nadia",
@@ -56,7 +60,7 @@ const SCRIPTS: Script[] = [
     phone: "+62 811-5550-0452",
     lang: "en",
     start: 456,
-    messages: ["Hi! do you ship to Batam?", "how much is the khimar wolfis in taupe?", "ok I'd like 1 please", "checkout", "Aisha Rahman", "Jl. Engku Putri No. 3, Batam Centre, Batam", "qris", "I have paid"],
+    messages: ["Hi! do you ship to Batam?", "how much is the khimar wolfis in taupe?", "ok I'd like 1 please", "checkout", "Aisha Rahman", "Jl. Engku Putri No. 3, Batam Centre, Batam", "qris", PAY],
     advance: 1,
   },
   {
@@ -79,7 +83,7 @@ export function nightStart(now: number): number {
   return start;
 }
 
-export type Seed = { world: World; convs: Conv[] };
+export type Seed = { world: World; convs: Conv[]; log: LogEntry[] };
 
 let counter = 0;
 export const newId = (prefix = "m") => `${prefix}${Date.now().toString(36)}${(counter++).toString(36)}`;
@@ -88,20 +92,35 @@ export function seed(now: number): Seed {
   let world: World = { stock: openingStock(), orders: [], settings: { ...defaultSettings } };
   const base = nightStart(now);
   const convs: Conv[] = [];
+  let log: LogEntry[] = [];
 
   for (const script of SCRIPTS) {
     let conv: Conv = { id: script.id, name: script.name, phone: script.phone, live: false, lang: script.lang, cart: [], customer: {}, stage: "browse", handoff: false, unread: 0, messages: [], tags: script.tags ?? [] };
-    let at = base + script.start * 60_000;
-    for (const [index, text] of script.messages.entries()) {
+    const at = base + script.start * 60_000;
+    for (const [index, step] of script.messages.entries()) {
       const typed = at + index * 75_000;
-      const turn = quickTurn(text, conv, world, typed, script.lang);
+      if (typeof step !== "string") {
+        // The customer pays from the invoice; the gateway reports it a moment later.
+        const open = world.orders.find((o) => o.convId === conv.id && o.status === "awaiting");
+        if (!open) continue;
+        const settled = confirmPayment(world, open.code, typed);
+        world = settled.world;
+        if (settled.order) {
+          const note = notifyStatus(settled.order, conv.lang, typed);
+          if (note) conv = { ...conv, stage: "browse", messages: [...conv.messages, { ...note, id: `${script.id}-p${index}` }] };
+          log = pushLog(log, [logForOrder(settled.order, "paid", typed)]);
+        }
+        continue;
+      }
+      const plan = interpret(step, conv, world);
+      const turn = quickTurn(step, conv, world, typed, script.lang);
       const ms = 1800 + ((index * 7 + script.start) % 5) * 400;
-      const said: Msg = { id: `${script.id}-c${index}`, from: "customer", text, at: typed };
-      const reply: Msg = { id: `${script.id}-b${index}`, from: "bot", text: turn.text, at: typed + ms, cards: turn.cards, buttons: turn.buttons, mode: "quick", ms };
+      const said: Msg = { id: `${script.id}-c${index}`, from: "customer", text: step, at: typed };
+      const reply: Msg = { id: `${script.id}-b${index}`, from: "bot", text: turn.text, at: typed + ms, cards: turn.cards, buttons: turn.buttons, mode: "quick", ms, trace: { actions: plan.actions, results: turn.results } };
       conv = { ...turn.conv, messages: [...conv.messages, said, reply] };
       world = turn.world;
+      log = pushLog(log, logFromResults(turn.results, conv, world, typed + ms));
     }
-    at = base + (script.start + script.messages.length * 2) * 60_000;
     const order = world.orders.find((o) => o.convId === conv.id);
     if (order && script.advance) {
       // The owner handled it this morning at 08:10 and 08:40.
@@ -113,13 +132,15 @@ export function seed(now: number): Seed {
         if (moved.order) {
           const note = notifyStatus(moved.order, conv.lang, when);
           if (note) conv = { ...conv, messages: [...conv.messages, { ...note, id: `${script.id}-n${step}` }] };
+          if (moved.order.status === "packed" || moved.order.status === "shipped") log = pushLog(log, [logForOrder(moved.order, moved.order.status, when)]);
         }
       }
     }
     if (conv.flag) conv.unread = 1;
     convs.push(conv);
   }
-  return { world, convs: convs.reverse() };
+  log.sort((a, b) => b.at - a.at);
+  return { world, convs: convs.reverse(), log };
 }
 
 /** Customer messages per hour over the last 24 hours, for the activity chart. */
